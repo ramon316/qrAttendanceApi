@@ -14,6 +14,8 @@ class UserAttendanceTable extends DataTableComponent
     public $userId = null;
     public $employeeMatricula = null;
 
+    protected $listeners = ['manual-attendance-registered' => '$refresh'];
+
     public function mount($userId = null, $employeeMatricula = null)
     {
         $this->userId = $userId;

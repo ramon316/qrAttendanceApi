@@ -7,6 +7,7 @@ use App\Http\Requests\CctQueryRequest;
 use App\Services\CctRagService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class CctChatController extends Controller
@@ -37,10 +38,27 @@ class CctChatController extends Controller
 
             return response()->json($resultado, 200);
         } catch (Throwable $e) {
+            Log::error('Error en CctChatController@preguntar al consultar el asistente CCT.', [
+                'exception'  => get_class($e),
+                'code'       => $e->getCode(),
+                'message'    => $e->getMessage(),
+                'session_id' => $request->input('session_id'),
+            ]);
+
+            $isTransientSaturation = in_array((int) $e->getCode(), [429, 500, 502, 503, 504], true)
+                || str_contains(strtolower($e->getMessage()), 'gemini')
+                || str_contains(strtolower($e->getMessage()), 'timed out')
+                || str_contains(strtolower($e->getMessage()), 'unavailable')
+                || str_contains(strtolower($e->getMessage()), 'high demand');
+
+            if ($isTransientSaturation) {
+                return response()->json([
+                    'message' => 'El asistente se encuentra con alta demanda en este momento. Por favor, intenta nuevamente en unos segundos.',
+                ], 503);
+            }
+
             return response()->json([
-                'success' => false,
-                'message' => 'Error al procesar la consulta sobre el CCT.',
-                'error'   => $e->getMessage(),
+                'message' => 'Ocurrió un error al procesar tu consulta. Por favor, intenta nuevamente.',
             ], 500);
         }
     }
@@ -81,5 +99,13 @@ class CctChatController extends Controller
             'updated_at'      => $chatSession->updated_at,
             'mensajes'        => $mensajes,
         ], 200);
+    }
+
+    /**
+     * Alias de verSesion() para compatibilidad de nombres de acción.
+     */
+    public function obtenerConversacion(string $session): JsonResponse
+    {
+        return $this->verSesion($session);
     }
 }

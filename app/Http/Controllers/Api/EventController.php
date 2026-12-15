@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\api;
+namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Event;
@@ -168,7 +168,52 @@ class EventController extends Controller
      */
     public function update(Request $request, Event $event)
     {
-        //
+        if (!$request->user()->isAdmin() && $event->user_id !== $request->user()->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 403);
+        }
+
+        $validated = Validator::make($request->all(), [
+            'name' => 'sometimes|required|string|max:255',
+            'description' => 'nullable|string',
+            'latitude' => 'sometimes|required|numeric|between:-90,90',
+            'longitude' => 'sometimes|required|numeric|between:-180,180',
+            'address' => 'nullable|string|max:500',
+            'allowed_radius' => 'sometimes|integer|min:10|max:500',
+            'start_time' => 'sometimes|required|date',
+            'end_time' => 'sometimes|required|date|after:start_time',
+            'active' => 'sometimes|boolean',
+        ]);
+
+        if ($validated->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validation Error',
+                'messsage' => 'Validation Error',
+                'errors' => $validated->errors(),
+                'error' => $validated->errors(),
+            ], 422);
+        }
+
+        $event->update($request->only([
+            'name',
+            'description',
+            'latitude',
+            'longitude',
+            'address',
+            'allowed_radius',
+            'start_time',
+            'end_time',
+            'active',
+        ]));
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Event updated successfully',
+            'event' => $event->fresh()->load('user'),
+        ], 200);
     }
 
     /**

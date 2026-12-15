@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\api;
+namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Attendance;
@@ -72,6 +72,49 @@ class AttendanceController extends Controller
 
         $query = Attendance::with(['event'])
             ->where('user_id', $request->user()->id)
+            ->orderBy('checked_in_at', 'desc');
+
+        if ($request->boolean('all')) {
+            $attendances = $query->limit(500)->get();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Attendances retrieved successfully',
+                'attendances' => $attendances,
+                'total' => $attendances->count(),
+            ]);
+        }
+
+        $paginator = $query->paginate($perPage);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Attendances retrieved successfully',
+            'attendances' => $paginator->items(),
+            'pagination' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'has_more' => $paginator->hasMorePages(),
+            ],
+        ]);
+    }
+
+    public function userAttendances(Request $request, $userId)
+    {
+        // Un usuario normal solo puede consultar sus propias asistencias; un admin puede consultar cualquiera
+        if ((int) $request->user()->id !== (int) $userId && !$request->user()->isAdmin()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 403);
+        }
+
+        $perPage = min((int) $request->input('per_page', 15), 100);
+
+        $query = Attendance::with(['event'])
+            ->where('user_id', $userId)
             ->orderBy('checked_in_at', 'desc');
 
         if ($request->boolean('all')) {

@@ -18,6 +18,12 @@ $links = [
     'href' => route('admin.mothers-day.index'),
     'active' => request()->routeIs('admin.mothers-day.*'),
     ],
+    [
+    'name' => 'Sorteo Jubilados',
+    'icon' => 'fa-solid fa-ticket',
+    'href' => route('admin.sorteo-jubilados.index'),
+    'active' => request()->routeIs('admin.sorteo-jubilados.*'),
+    ],
     /* [
     'name' => 'Confirmaciones',
     'icon' => 'fa-solid fa-clipboard-check',

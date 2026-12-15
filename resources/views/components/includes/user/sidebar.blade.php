@@ -1,4 +1,10 @@
 @php
+$authUser = auth()->user();
+$tieneRegistroSorteo = $authUser && \App\Models\SorteoJubilado::where('user_id', $authUser->id)
+    ->when(!empty($authUser->employee_id), fn ($q) => $q->orWhere('matricula', $authUser->employee_id))
+    ->exists();
+$mostrarSorteoEnSidebar = config('services.sorteo_jubilados.abierto') || $tieneRegistroSorteo;
+
 $links = [
     [
     'name' => 'Dashboard',
@@ -23,14 +29,20 @@ $links = [
     'icon' => 'fa-solid fa-calendar-days',
     'href' => '#',
     'active' => request()->routeIs('user.events.*'),
-        'submenu' => [
-            [
+        'submenu' => array_values(array_filter([
+            $mostrarSorteoEnSidebar ? [
+                'name' => 'Sorteo Jubilados',
+                'icon' => 'fa-solid fa-ticket',
+                'href' => route('user.events.sorteo-jubilados'),
+                'active' => request()->routeIs('user.events.sorteo-jubilados'),
+            ] : null,
+            /* [
             'name' => 'Posada 2025',
             'icon' => 'fa-solid fa-circle',
             'href' => route('user.events.posada-2025'),
             'active' => request()->routeIs('user.events.posada-2025'),
-            ],
-        ],
+            ], */
+        ])),
     ],
     /* [
     'header' => 'Administrar página',
@@ -70,10 +82,12 @@ $links = [
                 </div>
                 @else
                     @isset($link['submenu'])
-                    <li>
+                        @php
+                            $dropdownId = 'dropdown-' . \Illuminate\Support\Str::slug($link['name']);
+                        @endphp
                         <button type="button"
-                            class="flex items-center w-full p-2 text-base text-gray-900 transition duration-75 rounded-lg group hover:bg-gray-100 dark:text-white dark:hover:bg-gray-700"
-                            aria-controls="dropdown-example" data-collapse-toggle="dropdown-example">
+                            class="flex items-center w-full p-2 text-base text-gray-900 transition duration-75 rounded-lg group hover:bg-gray-100 dark:text-white dark:hover:bg-gray-700 {{ $link['active'] ? 'bg-gray-100 dark:bg-gray-700' : '' }}"
+                            aria-controls="{{ $dropdownId }}" data-collapse-toggle="{{ $dropdownId }}">
                             <span class="w-6 h-6 inline-flex justify-center items-center text-gray-500">
                                 <i class="{{ $link['icon'] }}"></i>
                             </span>
@@ -84,15 +98,19 @@ $links = [
                                     d="m1 1 4 4 4-4" />
                             </svg>
                         </button>
-                        <ul id="dropdown-example" class="hidden py-2 space-y-2">
+                        <ul id="{{ $dropdownId }}" class="{{ $link['active'] ? '' : 'hidden' }} py-2 space-y-2">
                             @foreach ($link['submenu'] as $item)
                             <li>
                                 <a href="{{ $item['href'] }}"
-                                    class="flex items-center w-full p-2 text-gray-900 transition duration-75 rounded-lg pl-11 group hover:bg-gray-100 dark:text-white dark:hover:bg-gray-700">{{ $item['name'] }}</a>
+                                    class="flex items-center w-full p-2 text-gray-900 transition duration-75 rounded-lg pl-11 group hover:bg-gray-100 dark:text-white dark:hover:bg-gray-700 {{ $item['active'] ? 'bg-gray-100 dark:bg-gray-700 font-semibold' : '' }}">
+                                    @isset($item['icon'])
+                                        <i class="{{ $item['icon'] }} w-4 me-2 text-gray-500"></i>
+                                    @endisset
+                                    {{ $item['name'] }}
+                                </a>
                             </li>
                             @endforeach
                         </ul>
-                    </li>
                     @else
                     <a href="{{ $link['href'] }}"
                         class="flex items-center p-2 text-gray-900 rounded-lg dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700 group {{ $link['active'] ? 'bg-gray-100 dark:bg-gray-700' : '' }}">

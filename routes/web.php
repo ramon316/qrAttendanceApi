@@ -13,6 +13,11 @@ Route::get('/privacy', function () {
     return view('public.privacy');
 });
 
+// Registro público directo (sin cuenta) para el Sorteo de Jubilados y Pensionados
+Route::get('/sorteo-jubilados', function () {
+    return view('public.sorteo-jubilados');
+})->middleware('throttle:60,1')->name('public.sorteo-jubilados');
+
 Route::middleware([
     'auth:sanctum',
     config('jetstream.auth_session'),
@@ -50,4 +55,26 @@ Route::middleware([
 
         return view('user.events.posada-2025', compact('event'));
     })->name('user.events.posada-2025');
+
+    Route::get('/events/sorteo-jubilados', function () {
+        return view('user.events.sorteo-jubilados');
+    })->name('user.events.sorteo-jubilados');
+
+    Route::get('/events/sorteo-jubilados/{sorteoJubilado}/tarjeton', function (\App\Models\SorteoJubilado $sorteoJubilado) {
+        abort_unless(
+            auth()->id() === $sorteoJubilado->user_id || auth()->user()->isAdmin(),
+            403
+        );
+
+        abort_unless(
+            \Illuminate\Support\Facades\Storage::disk('local')->exists($sorteoJubilado->tarjeton_pago_path),
+            404
+        );
+
+        return \Illuminate\Support\Facades\Storage::disk('local')->response(
+            $sorteoJubilado->tarjeton_pago_path,
+            $sorteoJubilado->tarjeton_pago_nombre ?? ($sorteoJubilado->folio . '-tarjeton.pdf'),
+            ['Content-Type' => 'application/pdf']
+        );
+    })->name('user.events.sorteo-jubilados.tarjeton');
 });

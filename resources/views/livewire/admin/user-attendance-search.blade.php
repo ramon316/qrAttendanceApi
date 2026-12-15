@@ -182,6 +182,67 @@
                 </div>
             </div>
 
+            {{-- Registro Manual de Asistencia a Evento (solo para usuarios registrados) --}}
+            @if($user)
+                <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
+                    <div class="flex items-center gap-2 mb-3">
+                        <span class="w-9 h-9 rounded-lg bg-indigo-100 text-indigo-600 dark:bg-indigo-900/40 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                            <i class="fas fa-calendar-plus"></i>
+                        </span>
+                        <div>
+                            <h3 class="text-base font-bold text-gray-800 dark:text-gray-200">
+                                Registrar Asistencia Manual a Evento
+                            </h3>
+                            <p class="text-xs text-gray-500 dark:text-gray-400">
+                                Solo se muestran los eventos en los que este usuario aún no tiene asistencia registrada.
+                            </p>
+                        </div>
+                    </div>
+
+                    @if(count($availableEvents) > 0)
+                        <form wire:submit.prevent="registerManualAttendance" class="flex flex-col sm:flex-row gap-3 items-start sm:items-end">
+                            <div class="flex-1 w-full">
+                                <label for="selectedEventId" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                    Evento disponible <span class="text-red-500">*</span>
+                                </label>
+                                <select
+                                    id="selectedEventId"
+                                    wire:model="selectedEventId"
+                                    class="bg-gray-50 border @error('selectedEventId') border-red-500 @else border-gray-300 dark:border-gray-600 @enderror text-gray-900 text-sm rounded-lg focus:ring-indigo-500 focus:border-indigo-500 block w-full p-2.5 dark:bg-gray-700 dark:text-white"
+                                >
+                                    <option value="">Selecciona un evento...</option>
+                                    @foreach($availableEvents as $evt)
+                                        <option value="{{ $evt['id'] }}">{{ $evt['label'] }}</option>
+                                    @endforeach
+                                </select>
+                                @error('selectedEventId')
+                                    <p class="mt-1 text-xs text-red-600 dark:text-red-400">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <div class="shrink-0 w-full sm:w-auto">
+                                <button
+                                    type="submit"
+                                    style="background-color: #4f46e5; color: white;"
+                                    class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg hover:bg-indigo-700 focus:ring-4 focus:ring-indigo-300 disabled:opacity-60 transition"
+                                    wire:loading.attr="disabled"
+                                    wire:target="registerManualAttendance"
+                                >
+                                    <i class="fas fa-plus-circle" wire:loading.remove wire:target="registerManualAttendance"></i>
+                                    <i class="fas fa-spinner fa-spin" wire:loading wire:target="registerManualAttendance"></i>
+                                    <span>Registrar Asistencia</span>
+                                </button>
+                            </div>
+                        </form>
+                    @else
+                        <div class="p-3 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg text-sm text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                            <i class="fas fa-check-circle"></i>
+                            <span>Este usuario ya tiene asistencia registrada en todos los eventos existentes.</span>
+                        </div>
+                    @endif
+                </div>
+            @endif
+
             {{-- Tabla de Asistencias --}}
             @if($totalAttendances > 0)
                 <div>

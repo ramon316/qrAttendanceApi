@@ -2,8 +2,8 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
 
 class Attendance extends Model
 {
@@ -17,6 +17,17 @@ class Attendance extends Model
         'distance_meters',
         'verified',
         'checked_in_at',
+        'registered_by',
+    ];
+
+    /**
+     * Mantener oculto registered_by en la serialización JSON para no alterar
+     * el contrato de respuestas de la API móvil.
+     *
+     * @var array<int, string>
+     */
+    protected $hidden = [
+        'registered_by',
     ];
 
     protected $casts = [
@@ -32,5 +43,13 @@ class Attendance extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Administrador que registró manualmente la asistencia (null si fue por QR del usuario).
+     */
+    public function registeredBy()
+    {
+        return $this->belongsTo(User::class, 'registered_by');
     }
 }

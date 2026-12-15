@@ -4,6 +4,7 @@
 .env
 .env.backup
 .env.production
+.env.serve
 .phpactor.json
 .phpunit.result.cache
 /.fleet

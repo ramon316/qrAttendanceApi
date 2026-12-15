@@ -1,6 +1,7 @@
 <?php
 use Illuminate\Support\Facades\Route;
 use App\Models\Event;
+use App\Http\Controllers\Admin\SorteoJubiladosController;
 use App\Http\Controllers\Admin\SystemController;
 
 Route::get('/', function () {
@@ -122,6 +123,13 @@ Route::prefix('mothers-day')->name('mothers-day.')->group(function () {
 
         return response()->stream($callback, 200, $headers);
     })->name('export');
+});
+
+// Rutas de Sorteo de Jubilados y Pensionados
+Route::prefix('sorteo-jubilados')->name('sorteo-jubilados.')->controller(SorteoJubiladosController::class)->group(function () {
+    Route::get('/', 'index')->name('index');
+    Route::get('/export', 'export')->name('export');
+    Route::get('/{sorteoJubilado}/tarjeton', 'tarjeton')->name('tarjeton');
 });
 
 // Rutas de Sistema y Herramientas

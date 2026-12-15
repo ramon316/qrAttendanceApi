@@ -3,20 +3,148 @@
 namespace App\Services;
 
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 class CctRagService
 {
     private const MIN_SIMILARITY_SCORE = 0.25;
     private const MAX_HISTORY_MESSAGES = 8; // Últimos 4 turnos (usuario + asistente)
+    private const RETRYABLE_STATUSES = [429, 500, 502, 503, 504];
+    private const FALLBACK_TRIGGER_STATUSES = [429, 500, 502, 503, 504];
 
     public function __construct(
         protected CctSearchService $searchService
     ) {}
+
+    /**
+     * Ejecuta la llamada HTTP a Gemini generateContent con resiliencia en 2 niveles:
+     *  - Nivel 1: Hasta 3 reintentos con espera progresiva (1s, 2s, 3s) en el modelo principal.
+     *  - Nivel 2: Fallback automático al modelo de respaldo (hasta 2 reintentos) ante 503/429/500/502/504 o timeout.
+     *
+     * @param array<string, mixed> $payload
+     * @param string|null $overrideModel
+     * @return array<string, mixed>
+     * @throws RuntimeException
+     */
+    private function callGeminiGenerate(array $payload, ?string $overrideModel = null): array
+    {
+        $apiKey = config('services.google_gemini.api_key');
+
+        if (empty($apiKey)) {
+            throw new RuntimeException('La clave GEMINI_API_KEY no está configurada en services.google_gemini.api_key.');
+        }
+
+        $primaryModel = $overrideModel ?: config('services.google_gemini.model_chat', 'gemini-3.5-flash');
+        $fallbackModel = config('services.google_gemini.model_chat_fallback', 'gemini-2.5-flash-lite');
+
+        // Nivel 1: Modelo principal con 3 reintentos y espera progresiva (1s, 2s, 3s)
+        [$response, $connectionError] = $this->sendGenerateRequestWithRetry($primaryModel, $apiKey, $payload, 3);
+
+        if ($response !== null && $response->successful()) {
+            return $response->json() ?? [];
+        }
+
+        $primaryStatus = $response?->status() ?? 503;
+        $shouldFallback = $connectionError !== null
+            || in_array($primaryStatus, self::FALLBACK_TRIGGER_STATUSES, true);
+
+        // Nivel 2: Fallback automático al modelo de respaldo ante saturación o indisponibilidad
+        if ($shouldFallback && !empty($fallbackModel) && $fallbackModel !== $primaryModel) {
+            Log::warning(
+                "Gemini modelo principal ({$primaryModel}) saturado o no disponible (HTTP {$primaryStatus}), cambiando a fallback ({$fallbackModel}).",
+                [
+                    'primary_model'  => $primaryModel,
+                    'fallback_model' => $fallbackModel,
+                    'status'         => $primaryStatus,
+                    'error'          => $connectionError?->getMessage() ?? $response?->body(),
+                ]
+            );
+
+            [$fallbackResponse, $fallbackConnectionError] = $this->sendGenerateRequestWithRetry(
+                $fallbackModel,
+                $apiKey,
+                $payload,
+                2
+            );
+
+            if ($fallbackResponse !== null && $fallbackResponse->successful()) {
+                return $fallbackResponse->json() ?? [];
+            }
+
+            $fallbackStatus = $fallbackResponse?->status() ?? 503;
+            $fallbackDetail = $fallbackResponse
+                ? "({$fallbackStatus}): " . $fallbackResponse->body()
+                : ($fallbackConnectionError?->getMessage() ?? 'Sin respuesta');
+
+            Log::error('Gemini falló tanto en el modelo principal como en el modelo fallback.', [
+                'primary_model'   => $primaryModel,
+                'primary_status'  => $primaryStatus,
+                'fallback_model'  => $fallbackModel,
+                'fallback_status' => $fallbackStatus,
+                'detail'          => $fallbackDetail,
+            ]);
+
+            throw new RuntimeException(
+                "Error al generar respuesta en Gemini tras reintentos y fallback {$fallbackDetail}",
+                $fallbackStatus
+            );
+        }
+
+        $detail = $response
+            ? "({$primaryStatus}): " . $response->body()
+            : ($connectionError?->getMessage() ?? 'Sin respuesta');
+
+        Log::error('Error al generar respuesta en Gemini.', [
+            'model'  => $primaryModel,
+            'status' => $primaryStatus,
+            'detail' => $detail,
+        ]);
+
+        throw new RuntimeException("Error al generar respuesta en Gemini {$detail}", $primaryStatus);
+    }
+
+    /**
+     * Envía la petición POST a Gemini con política de reintentos y espera progresiva (1s, 2s, 3s...).
+     *
+     * @param string $model
+     * @param string $apiKey
+     * @param array<string, mixed> $payload
+     * @param int $times
+     * @return array{0: ?Response, 1: ?ConnectionException}
+     */
+    private function sendGenerateRequestWithRetry(
+        string $model,
+        string $apiKey,
+        array $payload,
+        int $times
+    ): array {
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
+
+        try {
+            $response = Http::timeout(30)
+                ->retry($times, fn (int $attempt) => $attempt * 1000, function ($exception) {
+                    if ($exception instanceof ConnectionException) {
+                        return true;
+                    }
+
+                    return $exception instanceof RequestException
+                        && in_array($exception->response?->status(), self::RETRYABLE_STATUSES, true);
+                }, throw: false)
+                ->post($url, $payload);
+
+            return [$response, null];
+        } catch (ConnectionException $e) {
+            return [null, $e];
+        }
+    }
 
     /**
      * Normaliza la pregunta y genera la llave de caché determinista.
@@ -52,10 +180,7 @@ class CctRagService
             return $preguntaActual;
         }
 
-        $apiKey = config('services.google_gemini.api_key');
-        $chatModel = config('services.google_gemini.model_chat', 'gemini-3.5-flash');
-
-        if (empty($apiKey)) {
+        if (empty(config('services.google_gemini.api_key'))) {
             return $preguntaActual;
         }
 
@@ -66,7 +191,6 @@ class CctRagService
         $historyLines = [];
         foreach ($recentMessages as $msg) {
             $speaker = $msg->role === 'assistant' ? 'Asistente' : 'Usuario';
-            // Recortar respuestas muy extensas en el reformulador para mantener baja latencia
             $text = mb_strlen($msg->content) > 600
                 ? mb_substr($msg->content, 0, 600) . '...'
                 : $msg->content;
@@ -75,13 +199,6 @@ class CctRagService
 
         $historyBlock = implode("\n", $historyLines);
         $prompt = "HISTORIAL DE CONVERSACIÓN:\n{$historyBlock}\n\nNUEVA PREGUNTA DEL USUARIO:\n{$preguntaActual}\n\nPREGUNTA REFORMULADA INDEPENDIENTE:";
-
-        $candidateModels = array_values(array_unique([
-            $chatModel,
-            'gemini-3.5-flash',
-            'gemini-2.5-flash-lite',
-            'gemini-3.8-flash',
-        ]));
 
         $payload = [
             'systemInstruction' => [
@@ -102,20 +219,17 @@ class CctRagService
             ],
         ];
 
-        foreach ($candidateModels as $modelToTry) {
-            try {
-                $url = "https://generativelanguage.googleapis.com/v1beta/models/{$modelToTry}:generateContent?key={$apiKey}";
-                $response = Http::timeout(15)->post($url, $payload);
+        try {
+            $data = $this->callGeminiGenerate($payload);
+            $condensed = data_get($data, 'candidates.0.content.parts.0.text');
 
-                if ($response->successful()) {
-                    $condensed = $response->json('candidates.0.content.parts.0.text');
-                    if (is_string($condensed) && trim($condensed) !== '') {
-                        return trim($condensed);
-                    }
-                }
-            } catch (ConnectionException) {
-                continue;
+            if (is_string($condensed) && trim($condensed) !== '') {
+                return trim($condensed);
             }
+        } catch (Throwable $e) {
+            Log::warning('No se pudo reformular la consulta contextual en condenseQuery; se usará la pregunta original.', [
+                'error' => $e->getMessage(),
+            ]);
         }
 
         return $preguntaActual;
@@ -138,10 +252,7 @@ class CctRagService
         bool $forceRefresh = false,
         ?string $userIdentifier = null
     ): array {
-        $apiKey = config('services.google_gemini.api_key');
-        $chatModel = config('services.google_gemini.model_chat', 'gemini-3.5-flash');
-
-        if (empty($apiKey)) {
+        if (empty(config('services.google_gemini.api_key'))) {
             throw new RuntimeException('La clave GEMINI_API_KEY no está configurada en services.google_gemini.api_key.');
         }
 
@@ -272,14 +383,7 @@ EOT;
             ],
         ];
 
-        // 8. Llamada HTTP POST a Gemini con historial multi-turn
-        $candidateModels = array_values(array_unique([
-            $chatModel,
-            'gemini-3.5-flash',
-            'gemini-3.8-flash',
-            'gemini-2.5-flash-lite',
-        ]));
-
+        // 8. Llamada HTTP resiliente a Gemini (retry + fallback automático)
         $payload = [
             'systemInstruction' => [
                 'parts' => [
@@ -292,32 +396,8 @@ EOT;
             ],
         ];
 
-        $response = null;
-        $lastException = null;
-        foreach ($candidateModels as $modelToTry) {
-            try {
-                $url = "https://generativelanguage.googleapis.com/v1beta/models/{$modelToTry}:generateContent?key={$apiKey}";
-                $response = Http::timeout(25)->post($url, $payload);
-
-                if ($response->successful()) {
-                    break;
-                }
-
-                if (!in_array($response->status(), [404, 429, 503], true)) {
-                    break;
-                }
-            } catch (ConnectionException $e) {
-                $lastException = $e;
-                continue;
-            }
-        }
-
-        if ($response === null || $response->failed()) {
-            $detail = $response ? ('(' . $response->status() . '): ' . $response->body()) : ($lastException?->getMessage() ?? 'Sin respuesta');
-            throw new RuntimeException('Error al generar respuesta en Gemini ' . $detail);
-        }
-
-        $textoGenerado = $response->json('candidates.0.content.parts.0.text');
+        $responseData = $this->callGeminiGenerate($payload);
+        $textoGenerado = data_get($responseData, 'candidates.0.content.parts.0.text');
 
         if (!is_string($textoGenerado) || trim($textoGenerado) === '') {
             throw new RuntimeException('La respuesta de Gemini no devolvió texto generado válido.');

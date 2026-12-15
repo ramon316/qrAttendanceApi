@@ -109,4 +109,12 @@ class User extends Authenticatable
     {
         return $this->hasOne(EventConfirmation::class);
     }
+
+    /**
+     * Get the sorteo jubilado registration for this user.
+     */
+    public function sorteoJubilado()
+    {
+        return $this->hasOne(SorteoJubilado::class);
+    }
 }
